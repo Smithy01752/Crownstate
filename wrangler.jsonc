@@ -2,5 +2,12 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "crownstate",
   "main": "worker.js",
-  "compatibility_date": "2026-12-06"
+  "compatibility_date": "2026-12-06",
+  "d1_databases": [
+    {
+      "binding": "BF",
+      "database_name": "crownstate-db",
+      "database_id": "7e9cb7fa-9b4c-438e-abb5-132e89f39dca"
+    }
+  ]
 }
