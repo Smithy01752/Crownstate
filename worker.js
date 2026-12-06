@@ -77,7 +77,7 @@ Ask only necessary follow-up questions.
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            model: "gpt-6.2-luna",
+            model: "gpt-6-mini",
             instructions: instructions + "\nSelected mode: " + mode,
             input: message.trim(),
             max_output_tokens: 800,
