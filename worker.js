@@ -169,7 +169,7 @@ header {
   gap:7px;
   margin-top:12px;
 }
-input,textarea,button {font:inherit}
+input,textarea,button,select {font:inherit}
 .access input {
   width:min(230px,65%);
   padding:9px 11px;
@@ -234,7 +234,7 @@ button {cursor:pointer}
   display:flex;
   justify-content:center;
   gap:10px;
-  padding-bottom:12px;
+  padding-bottom:10px;
   flex-shrink:0;
 }
 .mode {
@@ -253,6 +253,44 @@ button {cursor:pointer}
   background:var(--glow);
   box-shadow:0 0 18px var(--glow);
 }
+.voice-panel {
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  gap:7px;
+  flex-wrap:wrap;
+  padding:0 0 10px;
+  flex-shrink:0;
+}
+.voice-panel select {
+  max-width:145px;
+  padding:7px 8px;
+  border-radius:8px;
+  border:1px solid var(--line);
+  background:#171512;
+  color:var(--text);
+  font-size:10px;
+}
+.voice-toggle {
+  display:flex;
+  align-items:center;
+  gap:5px;
+  color:var(--muted);
+  font-size:10px;
+}
+.voice-toggle input {
+  accent-color:var(--gold);
+}
+.voice-button {
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:7px 9px;
+  background:var(--panel);
+  color:var(--gold-light);
+  font-size:9px;
+  letter-spacing:.5px;
+}
+.voice-button:disabled {opacity:.4}
 .chat {
   flex:1;
   min-height:0;
@@ -332,6 +370,7 @@ footer {
   .theme-button {font-size:8px;padding:6px 7px}
   .mode {padding:9px 17px}
   .message {max-width:94%}
+  .voice-panel select {max-width:125px}
 }
 </style>
 </head>
@@ -364,6 +403,24 @@ footer {
   <button class="mode" data-mode="ACTION">ACTION</button>
 </nav>
 
+<section class="voice-panel" aria-label="Voice settings">
+  <label class="voice-toggle">
+    <input type="checkbox" id="autoSpeak">
+    READ REPLIES ALOUD
+  </label>
+  <select id="voiceSelect" aria-label="Choose voice">
+    <option value="">Loading voices...</option>
+  </select>
+  <select id="voiceSpeed" aria-label="Speech speed">
+    <option value="0.85">Slow</option>
+    <option value="1" selected>Normal</option>
+    <option value="1.1">Quick</option>
+    <option value="1.2">Fast</option>
+  </select>
+  <button class="voice-button" id="readLast">READ LAST</button>
+  <button class="voice-button" id="stopSpeaking">STOP</button>
+</section>
+
 <main class="chat" id="chat" aria-live="polite">
   <div class="message assistant">Welcome to CROWNSTATE. You bring us the problem. We help you sort it. Choose TALK, CREATE or ACTION to get started.</div>
 </main>
@@ -381,12 +438,106 @@ footer {
 <script>
 let selectedMode = "TALK";
 let busy = false;
+let availableVoices = [];
+let lastReply = "";
 
 const chat = document.getElementById("chat");
 const messageBox = document.getElementById("message");
 const passwordBox = document.getElementById("password");
 const sendButton = document.getElementById("send");
 const statusBox = document.getElementById("status");
+const autoSpeakBox = document.getElementById("autoSpeak");
+const voiceSelect = document.getElementById("voiceSelect");
+const voiceSpeed = document.getElementById("voiceSpeed");
+
+function populateVoices() {
+  if (!("speechSynthesis" in window)) {
+    voiceSelect.innerHTML = '<option value="">Voice unavailable</option>';
+    statusBox.textContent = "Speech is not supported on this browser.";
+    return;
+  }
+
+  availableVoices = window.speechSynthesis.getVoices();
+  const previous = voiceSelect.value;
+
+  voiceSelect.innerHTML = "";
+
+  const englishVoices = availableVoices.filter(voice =>
+    voice.lang.toLowerCase().startsWith("en")
+  );
+
+  const voices = englishVoices.length ? englishVoices : availableVoices;
+
+  if (!voices.length) {
+    voiceSelect.innerHTML = '<option value="">Loading voices...</option>';
+    return;
+  }
+
+  voices.sort((a, b) => {
+    const aGB = a.lang.toLowerCase().startsWith("en-gb") ? 0 : 1;
+    const bGB = b.lang.toLowerCase().startsWith("en-gb") ? 0 : 1;
+    return aGB - bGB || a.name.localeCompare(b.name);
+  });
+
+  voices.forEach(voice => {
+    const option = document.createElement("option");
+    option.value = voice.voiceURI;
+    option.textContent = voice.name + " (" + voice.lang + ")";
+    voiceSelect.appendChild(option);
+  });
+
+  if (previous && voices.some(voice => voice.voiceURI === previous)) {
+    voiceSelect.value = previous;
+  } else {
+    const britishVoice = voices.find(voice =>
+      voice.lang.toLowerCase().startsWith("en-gb")
+    );
+    if (britishVoice) voiceSelect.value = britishVoice.voiceURI;
+  }
+}
+
+function speakText(text) {
+  if (!("speechSynthesis" in window)) {
+    statusBox.textContent = "Voice is not supported on this device.";
+    return;
+  }
+
+  if (!text) return;
+
+  window.speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  const selectedVoice = availableVoices.find(voice =>
+    voice.voiceURI === voiceSelect.value
+  );
+
+  if (selectedVoice) utterance.voice = selectedVoice;
+
+  utterance.rate = Number(voiceSpeed.value) || 1;
+  utterance.pitch = 1;
+  utterance.lang = selectedVoice ? selectedVoice.lang : "en-GB";
+
+  utterance.onstart = () => {
+    statusBox.textContent = "CROWNSTATE is speaking...";
+  };
+
+  utterance.onend = () => {
+    statusBox.textContent = "CROWNSTATE is ready.";
+  };
+
+  utterance.onerror = () => {
+    statusBox.textContent = "Voice playback stopped or unavailable.";
+  };
+
+  window.speechSynthesis.speak(utterance);
+}
+
+if ("speechSynthesis" in window) {
+  populateVoices();
+  window.speechSynthesis.onvoiceschanged = populateVoices;
+} else {
+  voiceSelect.innerHTML = '<option value="">Voice unavailable</option>';
+}
 
 document.querySelectorAll(".theme-button").forEach(button => {
   button.addEventListener("click", () => {
@@ -464,8 +615,14 @@ async function sendMessage() {
 
     if (!response.ok) throw new Error(data.error || "Unable to get a reply.");
 
+    lastReply = data.answer;
     addMessage(data.answer, "assistant");
-    statusBox.textContent = "CROWNSTATE is ready.";
+
+    if (autoSpeakBox.checked) {
+      speakText(data.answer);
+    } else {
+      statusBox.textContent = "CROWNSTATE is ready.";
+    }
   } catch (error) {
     addMessage("Sorry, something went wrong: " + error.message, "assistant");
     statusBox.textContent = "Please try again.";
@@ -489,6 +646,22 @@ messageBox.addEventListener("keydown", event => {
     sendMessage();
   }
 });
+
+document.getElementById("readLast").addEventListener("click", () => {
+  if (lastReply) {
+    speakText(lastReply);
+  } else {
+    statusBox.textContent = "There is no reply to read yet.";
+  }
+});
+
+document.getElementById("stopSpeaking").addEventListener("click", () => {
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+  statusBox.textContent = "Voice stopped.";
+});
+
 </script>
 </body>
 </html>`, {
