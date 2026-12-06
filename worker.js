@@ -1,4 +1,4 @@
-import { handleAuth } from "./auth.js";
+import { handleAuth, getCurrentUser } from "./auth.js";
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -28,12 +28,14 @@ if (new URL(request.url).pathname.startsWith("/api/auth/")) {
     }
 
     if (url.pathname === "/api/chat" && request.method === "POST") {
-      if (
-        request.headers.get("Authorization") !==
-        `Bearer ${env.CROWNSTATE_ACCESS_TOKEN}`
-      ) {
+      const signedInUser = await getCurrentUser(request, env);
+      const legacyAccessAllowed =
+        request.headers.get("Authorization") ===
+        `Bearer ${env.CROWNSTATE_ACCESS_TOKEN}`;
+
+      if (!signedInUser && !legacyAccessAllowed) {
         return Response.json(
-          { error: "Access denied. Please check your access code." },
+          { error: "Please sign in to your CROWNSTATE account." },
           { status: 401, headers: corsHeaders() }
         );
       }
@@ -500,6 +502,106 @@ header {
   padding-top: 8px;
 }
 
+.account-bar { display:flex; align-items:center; justify-content:center; gap:10px; padding:8px 12px; color:#cbb58e; font-size:11px; }
+.account-bar button, .auth-actions button { border:1px solid #80643a; border-radius:8px; padding:9px 13px; background:#211a10; color:#e2c58f; cursor:pointer; }
+#authGate { position:fixed; inset:0; z-index:50; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(5,5,5,.97); }
+.auth-card { width:100%; max-width:390px; border:1px solid #70562f; border-radius:16px; padding:25px 20px; background:linear-gradient(145deg,#211a10,#090909); box-shadow:0 20px 70px rgba(0,0,0,.55); }
+.auth-card h2 { margin:0 0 7px; text-align:center; color:#d5b16b; font-family:Georgia,serif; font-weight:normal; }
+.auth-card p { text-align:center; color:#cbb58e; font-size:12px; line-height:1.5; }
+.auth-card input { width:100%; margin-top:10px; padding:13px; border:1px solid #55432b; border-radius:8px; background:#090909; color:white; font-size:14px; }
+.auth-actions { display:flex; gap:8px; margin-top:14px; }
+.auth-actions button { flex:1; }
+.auth-actions .primary { background:linear-gradient(135deg,#d9bb7d,#9a733b); color:#100d08; font-weight:bold; }
+#authError { min-height:18px; color:#e6a28d; font-size:12px; text-align:center; margin-top:10px; }
+.auth-switch { width:100%; margin-top:12px; border:0; background:transparent; color:#d5b16b; text-decoration:underline; cursor:pointer; }
+
+.account-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 12px;
+  color: #cbb58e;
+  font-size: 11px;
+}
+.account-bar button, .auth-actions button {
+  border: 1px solid #80643a;
+  border-radius: 8px;
+  padding: 9px 13px;
+  background: #211a10;
+  color: #e2c58f;
+  cursor: pointer;
+}
+#authGate {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5,5,5,.97);
+}
+.auth-card {
+  width: 100%;
+  max-width: 390px;
+  border: 1px solid #70562f;
+  border-radius: 16px;
+  padding: 25px 20px;
+  background: linear-gradient(145deg,#211a10,#090909);
+  box-shadow: 0 20px 70px rgba(0,0,0,.55);
+}
+.auth-card h2 {
+  margin: 0 0 7px;
+  text-align: center;
+  color: #d5b16b;
+  font-family: Georgia,serif;
+  font-weight: normal;
+}
+.auth-card p {
+  text-align: center;
+  color: #cbb58e;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.auth-card input {
+  width: 100%;
+  margin-top: 10px;
+  padding: 13px;
+  border: 1px solid #55432b;
+  border-radius: 8px;
+  background: #090909;
+  color: white;
+  font-size: 14px;
+}
+.auth-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+.auth-actions button { flex: 1; }
+.auth-actions .primary {
+  background: linear-gradient(135deg,#d9bb7d,#9a733b);
+  color: #100d08;
+  font-weight: bold;
+}
+#authError {
+  min-height: 18px;
+  color: #e6a28d;
+  font-size: 12px;
+  text-align: center;
+  margin-top: 10px;
+}
+.auth-switch {
+  width: 100%;
+  margin-top: 12px;
+  border: 0;
+  background: transparent;
+  color: #d5b16b;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .theme-buttons {
   display: flex;
   justify-content: center;
@@ -526,11 +628,30 @@ header {
 </head>
 
 <body>
+<div id="authGate">
+  <div class="auth-card">
+    <h2 id="authTitle">Welcome back.</h2>
+    <p id="authIntro">Sign in to continue to your personal CROWNSTATE action desk.</p>
+    <form id="authForm">
+      <input id="authEmail" type="email" placeholder="Email address" autocomplete="email" required>
+      <input id="authPassword" type="password" placeholder="Password (at least 12 characters)" autocomplete="current-password" minlength="12" maxlength="128" required>
+      <div class="auth-actions">
+        <button class="primary" id="authSubmit" type="submit">LOG IN</button>
+      </div>
+    </form>
+    <button class="auth-switch" id="authSwitch" type="button">New to CROWNSTATE? Create an account</button>
+    <div id="authError" role="status"></div>
+  </div>
+</div>
 <div class="app">
 
 <header>
   <div class="logo">CROWNSTATE</div>
   <div class="tagline">YOUR NEXT MOVE.</div>
+  <div class="account-bar">
+    <span id="accountEmail"></span>
+    <button id="logoutButton" type="button">LOG OUT</button>
+  </div>
 </header>
 
 <div class="welcome">Good evening.</div>
@@ -579,15 +700,6 @@ header {
 
 <div class="bottom">
 
-  <div class="access">
-    <input
-      id="accessToken"
-      type="password"
-      placeholder="Enter your CROWNSTATE access code"
-      autocomplete="off"
-    >
-  </div>
-
   <div id="pendingFiles" class="attachments"></div>
 
   <div class="composer">
@@ -611,6 +723,97 @@ header {
 </div>
 
 <script>
+let authMode = "login";
+const authGate = document.getElementById("authGate");
+const authForm = document.getElementById("authForm");
+const authError = document.getElementById("authError");
+const authTitle = document.getElementById("authTitle");
+const authIntro = document.getElementById("authIntro");
+const authSubmit = document.getElementById("authSubmit");
+const authSwitch = document.getElementById("authSwitch");
+
+function setAuthMode(mode) {
+  authMode = mode;
+  const registering = mode === "register";
+  authTitle.textContent = registering ? "Create your account." : "Welcome back.";
+  authIntro.textContent = registering
+    ? "Create your personal CROWNSTATE account. Use a password of at least 12 characters."
+    : "Sign in to continue to your personal CROWNSTATE action desk.";
+  authSubmit.textContent = registering ? "CREATE ACCOUNT" : "LOG IN";
+  authSwitch.textContent = registering
+    ? "Already have an account? Log in"
+    : "New to CROWNSTATE? Create an account";
+  document.getElementById("authPassword").autocomplete =
+    registering ? "new-password" : "current-password";
+  authError.textContent = "";
+}
+
+authSwitch.addEventListener("click", () => {
+  setAuthMode(authMode === "login" ? "register" : "login");
+});
+
+authForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  authSubmit.disabled = true;
+  authError.textContent = "Please wait...";
+  const email = document.getElementById("authEmail").value.trim();
+  const password = document.getElementById("authPassword").value;
+  try {
+    const response = await fetch(
+      authMode === "register" ? "/api/auth/register" : "/api/auth/login",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ email, password })
+      }
+    );
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not sign in.");
+    showSignedIn(result.user);
+  } catch (error) {
+    authError.textContent = error.message || "Please try again.";
+  } finally {
+    authSubmit.disabled = false;
+  }
+});
+
+function showSignedIn(user) {
+  document.getElementById("accountEmail").textContent = user.email;
+  authGate.style.display = "none";
+  document.getElementById("status").textContent = "CROWNSTATE ONLINE";
+}
+
+async function checkExistingSession() {
+  try {
+    const response = await fetch("/api/auth/me", {
+      credentials: "same-origin"
+    });
+    if (response.ok) {
+      const result = await response.json();
+      if (result.authenticated && result.user) showSignedIn(result.user);
+    }
+  } catch (error) {
+    authError.textContent = "Could not check your sign-in. Please refresh.";
+  }
+}
+
+document.getElementById("logoutButton").addEventListener("click", async () => {
+  try {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin"
+    });
+  } finally {
+    authGate.style.display = "flex";
+    document.getElementById("accountEmail").textContent = "";
+    document.getElementById("authPassword").value = "";
+    setAuthMode("login");
+  }
+});
+
+checkExistingSession();
+
 let currentMode = "TALK";
 let selectedFiles = [];
 let lastAnswer = "";
@@ -834,13 +1037,6 @@ async function sendMessage() {
 
   if (!message && selectedFiles.length === 0) return;
 
-  const accessToken = document.getElementById("accessToken").value.trim();
-
-  if (!accessToken) {
-    statusText.textContent = "Please enter your access code first.";
-    return;
-  }
-
   const filesBeingSent = [...selectedFiles];
 
   if (message) addMessage(message, "user");
@@ -869,9 +1065,9 @@ async function sendMessage() {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + accessToken
+        "Content-Type": "application/json"
       },
+      credentials: "same-origin",
       body: JSON.stringify({
         message,
         mode: currentMode,
