@@ -1,116 +1,112 @@
-JavaScript
-const corsHeaders = {
+
+const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
+
+function reply(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      ...CORS_HEADERS,
+      "Content-Type": "application/json",
+    },
+  });
+}
 
 export default {
   async fetch(request, env) {
-    const headers = {
-      ...corsHeaders,
-      "Content-Type": "application/json",
-    };
-
-    if (request.method === "OPTIONS") {
-      return new Response(null, { headers });
-    }
-
     const url = new URL(request.url);
 
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: CORS_HEADERS });
+    }
+
     if (request.method === "GET" && url.pathname === "/") {
-      return Response.json({
-        app: "CROWNSTATE",
-        status: "online",
-      }, { headers });
+      return reply({ service: "CROWNSTATE", status: "online" });
     }
 
     if (request.method !== "POST" || url.pathname !== "/api/chat") {
-      return Response.json(
-        { error: "Route not found" },
-        { status: 404, headers }
-      );
+      return reply({ error: "Not found" }, 404);
     }
 
-    if (!env.OPENAI_API_KEY) {
-      return Response.json(
-        { error: "AI connection is not configured yet" },
-        { status: 500, headers }
-      );
+    if (!env.OPENAI_API_KEY || !env.CROWNSTATE_ACCESS_TOKEN) {
+      return reply({ error: "Service is not configured" }, 503);
     }
 
+    const suppliedToken = request.headers.get("Authorization");
+    if (suppliedToken !== `Bearer ${env.CROWNSTATE_ACCESS_TOKEN}`) {
+      return reply({ error: "Unauthorised" }, 401);
+    }
+
+    let body;
     try {
-      const body = await request.json();
-      const message = body.message;
-      const mode = body.mode || "TALK";
+      body = await request.json();
+    } catch {
+      return reply({ error: "Invalid request" }, 400);
+    }
 
-      if (
-        typeof message !== "string" ||
-        !message.trim() ||
-        message.length > 4000
-      ) {
-        return Response.json(
-          { error: "Please enter a message under 4,000 characters." },
-          { status: 400, headers }
-        );
-      }
+    const message = body.message;
+    const allowedModes = ["TALK", "CREATE", "ACTION"];
+    const mode = allowedModes.includes(body.mode) ? body.mode : "TALK";
 
-      const instructions = `
-You are CROWNSTATE, a helpful personal AI action assistant.
+    if (typeof message !== "string" || !message.trim()) {
+      return reply({ error: "Please enter a message" }, 400);
+    }
+
+    if (message.length > 4000) {
+      return reply({ error: "Message is too long" }, 400);
+    }
+
+    const instructions = `
+You are CROWNSTATE, a premium personal AI action assistant.
 Your tagline is YOUR NEXT MOVE.
 
-TALK: Have a natural, useful conversation.
-CREATE: Produce polished letters, emails, plans and documents.
-ACTION: Give practical, ordered steps to help solve the user's problem.
+Help people make progress with everyday tasks and problems.
+Be useful, clear, friendly and practical.
+Never claim to have taken actions you have not taken.
 
-Be clear, friendly, capable and honest.
-Never claim to have completed an action you have not taken.
-Ask only necessary follow-up questions.
+TALK: Have a natural, helpful conversation.
+CREATE: Produce polished finished drafts, letters, emails and plans.
+ACTION: Give clear, realistic steps to move the user's problem forward.
+
+Keep answers easy to understand. Use British English where appropriate.
+The selected mode is ${mode}.
 `;
 
-      const response = await fetch(
-        "https://api.openai.com/v1/responses",
-        {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: "gpt-6-mini",
-            instructions: instructions + "\nSelected mode: " + mode,
-            input: message.trim(),
-            max_output_tokens: 800,
-          }),
-        }
-      );
+    try {
+      const response = await fetch("https://api.openai.com/v1/responses", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "gpt-6-luna",
+          instructions,
+          input: message.trim(),
+          max_output_tokens: 700,
+        }),
+      });
 
-      const data = await response.json();
+      const result = await response.json();
 
       if (!response.ok) {
-        return Response.json(
-          { error: "The AI service could not complete the request." },
-          { status: response.status, headers }
-        );
+        return reply({
+          error: "The AI service could not complete your request."
+        }, 502);
       }
 
-      const answer = (data.output || [])
-        .filter(item => item.type === "message")
-        .flatMap(item => item.content || [])
-        .filter(item => item.type === "output_text")
-        .map(item => item.text)
-        .join("\n");
+      const answer = result.output_text;
 
-      return Response.json(
-        { answer: answer || "Please try again." },
-        { headers }
-      );
+      if (!answer) {
+        return reply({ error: "No answer was returned." }, 502);
+      }
 
-    } catch (error) {
-      return Response.json(
-        { error: "Something went wrong. Please try again." },
-        { status: 500, headers }
-      );
+      return reply({ answer });
+    } catch {
+      return reply({ error: "Something went wrong. Please try again." }, 500);
     }
   },
 };
