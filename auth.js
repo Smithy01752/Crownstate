@@ -187,6 +187,9 @@ export async function handleAuth(request, env) {
     if (path === "/api/auth/logout" && request.method === "POST") {
       const token = getCookie(request);
 
+          if (path === "/api/auth/logout" && request.method === "POST") {
+      const token = getCookie(request);
+
       if (token) {
         await db.prepare(
           "DELETE FROM sessions WHERE token_hash = ?"
@@ -200,7 +203,10 @@ export async function handleAuth(request, env) {
       );
     }
 
-      } catch (error) {
+    return json({ error: "Not found" }, 404);
+
+  } catch (error) {
     console.error("CROWNSTATE_AUTH_ERROR:", error?.stack || error?.message || String(error));
     return json({ error: "Authentication request failed." }, 500);
   }
+}
