@@ -4,20 +4,12 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
-      return Response.json({
-        service: "CROWNSTATE",
-        status: "online"
-      });
+      return Response.json({ service: "CROWNSTATE", status: "online" });
     }
 
     if (url.pathname === "/api/chat" && request.method === "POST") {
-      const auth = request.headers.get("Authorization");
-
-      if (auth !== `Bearer ${env.CROWNSTATE_ACCESS_TOKEN}`) {
-        return Response.json(
-          { error: "Incorrect access password." },
-          { status: 401 }
-        );
+      if (request.headers.get("Authorization") !== `Bearer ${env.CROWNSTATE_ACCESS_TOKEN}`) {
+        return Response.json({ error: "Incorrect access password." }, { status: 401 });
       }
 
       try {
@@ -25,19 +17,8 @@ export default {
         const message = String(body.message || "").trim();
         const mode = String(body.mode || "TALK").toUpperCase();
 
-        if (!message) {
-          return Response.json(
-            { error: "Please enter a message." },
-            { status: 400 }
-          );
-        }
-
-        if (message.length > 10000) {
-          return Response.json(
-            { error: "Message is too long." },
-            { status: 400 }
-          );
-        }
+        if (!message) return Response.json({ error: "Please enter a message." }, { status: 400 });
+        if (message.length > 10000) return Response.json({ error: "Message is too long." }, { status: 400 });
 
         const instructions = {
           TALK: "You are CROWNSTATE, a premium personal AI assistant. Your tagline is YOUR NEXT MOVE. Be natural, helpful, clear and conversational. Help people solve everyday problems. Be honest about your limitations.",
@@ -45,32 +26,23 @@ export default {
           ACTION: "You are CROWNSTATE ACTION. Turn the user's problem into practical, realistic, ordered steps. Be specific, prioritise what matters and explain the next action clearly."
         };
 
-        const systemInstruction =
-          instructions[mode] || instructions.TALK;
+        const response = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "gpt-6-luna",
+            instructions: instructions[mode] || instructions.TALK,
+            input: message
+          })
+        });
 
-        const aiResponse = await fetch(
-          "https://api.openai.com/v1/responses",
-          {
-            method: "POST",
-            headers: {
-              "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-              model: "gpt-6-luna",
-              instructions: systemInstruction,
-              input: message
-            })
-          }
-        );
+        const result = await response.json();
 
-        const result = await aiResponse.json();
-
-        if (!aiResponse.ok) {
-          return Response.json(
-            { error: result.error?.message || "AI service error." },
-            { status: 502 }
-          );
+        if (!response.ok) {
+          return Response.json({ error: result.error?.message || "AI service error." }, { status: 502 });
         }
 
         let answer = result.output_text || "";
@@ -84,20 +56,11 @@ export default {
             .join("\n");
         }
 
-        if (!answer) {
-          return Response.json(
-            { error: "No response was received. Please try again." },
-            { status: 502 }
-          );
-        }
+        if (!answer) return Response.json({ error: "No response received." }, { status: 502 });
 
         return Response.json({ answer });
-
-      } catch (error) {
-        return Response.json(
-          { error: "Something went wrong. Please try again." },
-          { status: 500 }
-        );
+      } catch {
+        return Response.json({ error: "Something went wrong. Please try again." }, { status: 500 });
       }
     }
 
@@ -114,242 +77,305 @@ export default {
 <title>CROWNSTATE — YOUR NEXT MOVE</title>
 <style>
 :root {
-  --gold: #c8a45d;
-  --gold-light: #e5c783;
-  --bg: #090909;
-  --panel: #151515;
-  --text: #f5f0e6;
-  --muted: #9b9589;
-  --line: rgba(200,164,93,.22);
+  --gold:#c9a45e;
+  --gold-light:#ecd39a;
+  --background:#090909;
+  --panel:rgba(18,18,18,.88);
+  --text:#f5f0e6;
+  --muted:#a69d8d;
+  --line:rgba(201,164,94,.27);
+  --glow:rgba(201,164,94,.12);
 }
-* { box-sizing: border-box; }
+* {box-sizing:border-box}
 body {
-  margin: 0;
+  margin:0;
+  height:100vh;
+  height:100dvh;
+  overflow:hidden;
+  color:var(--text);
+  background:var(--background);
+  font-family:Arial,Helvetica,sans-serif;
+  transition:background .4s,color .4s;
+}
+body.theme-london {
   background:
-    radial-gradient(ellipse at 50% -20%, #302719 0%, transparent 55%),
-    var(--bg);
-  color: var(--text);
-  font-family: Arial, Helvetica, sans-serif;
-  height: 100vh;
-  height: 100dvh;
-  overflow: hidden;
+    radial-gradient(ellipse at 80% 15%,rgba(112,91,64,.27),transparent 38%),
+    linear-gradient(160deg,transparent 45%,rgba(0,0,0,.65)),
+    repeating-linear-gradient(90deg,transparent 0 38px,rgba(201,164,94,.035) 39px 40px),
+    linear-gradient(180deg,#171b20 0%,#101316 48%,#08090a 100%);
+}
+body.theme-club {
+  --gold:#d0a65f;
+  --gold-light:#f0d49c;
+  --background:#100d0a;
+  --panel:rgba(35,25,18,.92);
+  --line:rgba(208,166,95,.3);
+  background:
+    radial-gradient(ellipse at 50% 0%,rgba(130,78,35,.24),transparent 55%),
+    linear-gradient(145deg,#21170f,#100d0a 70%);
+}
+body.theme-estate {
+  --gold:#c5ae78;
+  --gold-light:#e9dcb8;
+  --background:#10120f;
+  --panel:rgba(25,29,23,.92);
+  --line:rgba(197,174,120,.28);
+  background:
+    radial-gradient(ellipse at 50% 0%,rgba(103,119,86,.27),transparent 55%),
+    linear-gradient(150deg,#20271f,#10120f 75%);
+}
+body.theme-black {
+  --gold:#d0b36d;
+  --gold-light:#f1d991;
+  --background:#050505;
+  --panel:rgba(17,17,17,.94);
+  --line:rgba(208,179,109,.3);
+  background:
+    radial-gradient(ellipse at 50% 0%,rgba(201,164,94,.13),transparent 45%),
+    repeating-linear-gradient(135deg,transparent 0 80px,rgba(255,255,255,.012) 81px 82px),
+    #050505;
 }
 .app {
-  max-width: 850px;
-  height: 100%;
-  margin: auto;
-  display: flex;
-  flex-direction: column;
-  padding: 0 18px;
+  width:100%;
+  max-width:900px;
+  height:100%;
+  margin:auto;
+  padding:0 17px;
+  display:flex;
+  flex-direction:column;
 }
 header {
-  padding: 23px 0 16px;
-  text-align: center;
-  border-bottom: 1px solid var(--line);
-  flex-shrink: 0;
+  text-align:center;
+  padding:18px 0 13px;
+  border-bottom:1px solid var(--line);
+  flex-shrink:0;
 }
 .brand {
-  color: var(--gold-light);
-  font-family: Georgia, serif;
-  font-size: 30px;
-  letter-spacing: 7px;
+  font-family:Georgia,serif;
+  font-size:30px;
+  letter-spacing:7px;
+  color:var(--gold-light);
+  text-shadow:0 0 25px var(--glow);
 }
 .tagline {
-  color: var(--muted);
-  font-size: 10px;
-  letter-spacing: 4px;
-  margin-top: 8px;
+  font-size:9px;
+  letter-spacing:5px;
+  color:var(--muted);
+  margin-top:7px;
 }
 .access {
-  display: flex;
-  gap: 8px;
-  justify-content: center;
-  margin-top: 15px;
+  display:flex;
+  justify-content:center;
+  gap:7px;
+  margin-top:12px;
 }
-input, textarea {
-  font: inherit;
-}
+input,textarea,button {font:inherit}
 .access input {
-  width: min(230px, 65%);
-  background: #171717;
-  color: white;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 10px;
+  width:min(230px,65%);
+  padding:9px 11px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--panel);
+  color:var(--text);
 }
-button {
-  cursor: pointer;
+button {cursor:pointer}
+.gold-button {
+  border:0;
+  border-radius:8px;
+  color:#17120a;
+  background:linear-gradient(135deg,var(--gold-light),var(--gold));
+  font-weight:bold;
+  padding:10px 15px;
 }
-.access button, .send {
-  background: linear-gradient(135deg, #e1c27e, #a77c37);
-  border: 0;
-  color: #17120a;
-  border-radius: 8px;
-  padding: 10px 16px;
-  font-weight: bold;
+.theme-area {
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  gap:7px;
+  margin-top:12px;
+  flex-wrap:wrap;
+}
+.theme-label {
+  font-size:9px;
+  color:var(--muted);
+  letter-spacing:1px;
+}
+.theme-button {
+  border:1px solid var(--line);
+  background:transparent;
+  color:var(--muted);
+  border-radius:20px;
+  padding:6px 9px;
+  font-size:9px;
+}
+.theme-button.active {
+  color:var(--gold-light);
+  border-color:var(--gold);
+  background:var(--glow);
 }
 .welcome {
-  text-align: center;
-  padding: 19px 0 13px;
-  flex-shrink: 0;
+  text-align:center;
+  padding:18px 0 12px;
+  flex-shrink:0;
 }
 .welcome h1 {
-  font-family: Georgia, serif;
-  font-size: 23px;
-  font-weight: normal;
-  margin: 0 0 7px;
+  font-family:Georgia,serif;
+  font-size:24px;
+  font-weight:normal;
+  margin:0 0 6px;
+  color:var(--gold-light);
 }
 .welcome p {
-  color: var(--muted);
-  font-size: 13px;
-  margin: 0;
+  color:var(--muted);
+  font-size:12px;
+  margin:0;
 }
 .modes {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  padding-bottom: 13px;
-  flex-shrink: 0;
+  display:flex;
+  justify-content:center;
+  gap:10px;
+  padding-bottom:12px;
+  flex-shrink:0;
 }
 .mode {
-  background: #171717;
-  border: 1px solid var(--line);
-  color: var(--muted);
-  border-radius: 20px;
-  padding: 9px 21px;
-  letter-spacing: 1px;
-  font-size: 11px;
+  background:var(--panel);
+  border:1px solid var(--line);
+  color:var(--muted);
+  border-radius:22px;
+  padding:9px 22px;
+  letter-spacing:1px;
+  font-size:10px;
+  transition:.2s;
 }
 .mode.active {
-  background: #302719;
-  border-color: var(--gold);
-  color: var(--gold-light);
+  color:var(--gold-light);
+  border-color:var(--gold);
+  background:var(--glow);
+  box-shadow:0 0 18px var(--glow);
 }
 .chat {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px 2px 20px;
-  scroll-behavior: smooth;
+  flex:1;
+  min-height:0;
+  overflow-y:auto;
+  padding:10px 3px 20px;
+  scroll-behavior:smooth;
 }
 .message {
-  max-width: 88%;
-  padding: 13px 15px;
-  margin: 10px 0;
-  border-radius: 13px;
-  line-height: 1.55;
-  font-size: 14px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  max-width:88%;
+  padding:13px 15px;
+  margin:10px 0;
+  border-radius:13px;
+  line-height:1.6;
+  font-size:14px;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
 }
 .user {
-  margin-left: auto;
-  background: #342b1c;
-  border: 1px solid var(--line);
+  margin-left:auto;
+  background:rgba(120,91,45,.25);
+  border:1px solid var(--line);
 }
 .assistant {
-  margin-right: auto;
-  background: #191919;
-  border: 1px solid #292929;
-}
-.assistant strong {
-  color: var(--gold-light);
+  margin-right:auto;
+  background:var(--panel);
+  border:1px solid rgba(255,255,255,.07);
 }
 .composer {
-  flex-shrink: 0;
-  padding: 12px 0 calc(14px + env(safe-area-inset-bottom));
-  background: var(--bg);
-  border-top: 1px solid var(--line);
+  flex-shrink:0;
+  padding:11px 0 calc(12px + env(safe-area-inset-bottom));
+  background:var(--background);
+  border-top:1px solid var(--line);
 }
 .composer-inner {
-  display: flex;
-  align-items: flex-end;
-  gap: 9px;
+  display:flex;
+  align-items:flex-end;
+  gap:8px;
 }
 textarea {
-  flex: 1;
-  resize: none;
-  min-height: 48px;
-  max-height: 120px;
-  padding: 14px;
-  border-radius: 12px;
-  background: #191919;
-  border: 1px solid var(--line);
-  color: white;
-  outline: none;
-  font-size: 14px;
+  flex:1;
+  resize:none;
+  min-height:48px;
+  max-height:120px;
+  padding:14px;
+  border-radius:12px;
+  background:var(--panel);
+  border:1px solid var(--line);
+  color:var(--text);
+  outline:none;
+  font-size:14px;
 }
-textarea:focus, .access input:focus {
-  border-color: var(--gold);
-}
+textarea:focus,.access input:focus {border-color:var(--gold)}
 .send {
-  min-height: 48px;
-  padding: 0 20px;
+  min-height:48px;
+  padding:0 19px;
 }
-.send:disabled {
-  opacity: .5;
-  cursor: wait;
-}
+.send:disabled {opacity:.5;cursor:wait}
 .status {
-  text-align: center;
-  font-size: 11px;
-  color: var(--muted);
-  min-height: 17px;
-  padding-top: 7px;
+  text-align:center;
+  font-size:10px;
+  color:var(--muted);
+  min-height:17px;
+  padding-top:7px;
 }
 footer {
-  color: #716b60;
-  font-size: 9px;
-  letter-spacing: 2px;
-  text-align: center;
-  padding: 0 0 8px;
+  text-align:center;
+  font-size:9px;
+  letter-spacing:3px;
+  color:var(--muted);
+  padding:0 0 7px;
+  flex-shrink:0;
 }
 @media(max-width:480px) {
-  .app { padding: 0 12px; }
-  header { padding-top: 18px; }
-  .brand { font-size: 26px; letter-spacing: 5px; }
-  .message { max-width: 94%; }
-  .mode { padding: 9px 17px; }
+  .app {padding:0 11px}
+  header {padding-top:13px}
+  .brand {font-size:25px;letter-spacing:5px}
+  .theme-button {font-size:8px;padding:6px 7px}
+  .mode {padding:9px 17px}
+  .message {max-width:94%}
 }
 </style>
 </head>
-<body>
+<body class="theme-london">
 <div class="app">
-  <header>
-    <div class="brand">CROWNSTATE</div>
-    <div class="tagline">YOUR NEXT MOVE.</div>
-    <div class="access">
-      <input id="password" type="password" placeholder="Your private access password" autocomplete="off">
-      <button id="unlock">UNLOCK</button>
-    </div>
-  </header>
+<header>
+  <div class="brand">CROWNSTATE</div>
+  <div class="tagline">YOUR NEXT MOVE.</div>
+  <div class="access">
+    <input id="password" type="password" placeholder="Private access password" autocomplete="off">
+    <button class="gold-button" id="unlock">UNLOCK</button>
+  </div>
+  <div class="theme-area">
+    <span class="theme-label">YOUR WORLD</span>
+    <button class="theme-button active" data-theme="london">LONDON</button>
+    <button class="theme-button" data-theme="club">PRIVATE CLUB</button>
+    <button class="theme-button" data-theme="estate">ESTATE</button>
+    <button class="theme-button" data-theme="black">BLACK LABEL</button>
+  </div>
+</header>
 
-  <section class="welcome">
-    <h1>Good evening.</h1>
-    <p>What can we help you sort today?</p>
-  </section>
+<section class="welcome">
+  <h1>Good evening.</h1>
+  <p>Your personal AI action desk.</p>
+</section>
 
-  <nav class="modes">
-    <button class="mode active" data-mode="TALK">TALK</button>
-    <button class="mode" data-mode="CREATE">CREATE</button>
-    <button class="mode" data-mode="ACTION">ACTION</button>
-  </nav>
+<nav class="modes">
+  <button class="mode active" data-mode="TALK">TALK</button>
+  <button class="mode" data-mode="CREATE">CREATE</button>
+  <button class="mode" data-mode="ACTION">ACTION</button>
+</nav>
 
-  <main class="chat" id="chat" aria-live="polite">
-    <div class="message assistant">
-      Welcome to CROWNSTATE. Choose TALK, CREATE or ACTION, and tell us what you need help with.
-    </div>
-  </main>
+<main class="chat" id="chat" aria-live="polite">
+  <div class="message assistant">Welcome to CROWNSTATE. You bring us the problem. We help you sort it. Choose TALK, CREATE or ACTION to get started.</div>
+</main>
 
-  <section class="composer">
-    <div class="composer-inner">
-      <textarea id="message" rows="1" placeholder="Type your message..." aria-label="Your message"></textarea>
-      <button class="send" id="send">SEND</button>
-    </div>
-    <div class="status" id="status">Ready when you are.</div>
-  </section>
-
-  <footer>CROWNSTATE · YOUR NEXT MOVE</footer>
+<section class="composer">
+  <div class="composer-inner">
+    <textarea id="message" rows="1" placeholder="What can we help you with?" aria-label="Your message"></textarea>
+    <button class="gold-button send" id="send">SEND</button>
+  </div>
+  <div class="status" id="status">Ready when you are.</div>
+</section>
+<footer>CROWNSTATE · YOUR NEXT MOVE</footer>
 </div>
 
 <script>
@@ -362,13 +388,15 @@ const passwordBox = document.getElementById("password");
 const sendButton = document.getElementById("send");
 const statusBox = document.getElementById("status");
 
-function addMessage(text, type) {
-  const bubble = document.createElement("div");
-  bubble.className = "message " + type;
-  bubble.textContent = text;
-  chat.appendChild(bubble);
-  chat.scrollTop = chat.scrollHeight;
-}
+document.querySelectorAll(".theme-button").forEach(button => {
+  button.addEventListener("click", () => {
+    const theme = button.dataset.theme;
+    document.body.className = "theme-" + theme;
+    document.querySelectorAll(".theme-button").forEach(item => {
+      item.classList.toggle("active", item === button);
+    });
+  });
+});
 
 document.querySelectorAll(".mode").forEach(button => {
   button.addEventListener("click", () => {
@@ -382,13 +410,21 @@ document.querySelectorAll(".mode").forEach(button => {
 
 document.getElementById("unlock").addEventListener("click", () => {
   if (passwordBox.value.trim()) {
-    statusBox.textContent = "Access password entered. You're ready to chat.";
+    statusBox.textContent = "Access password entered. Ready to go.";
     messageBox.focus();
   } else {
     statusBox.textContent = "Please enter your access password.";
     passwordBox.focus();
   }
 });
+
+function addMessage(text, type) {
+  const bubble = document.createElement("div");
+  bubble.className = "message " + type;
+  bubble.textContent = text;
+  chat.appendChild(bubble);
+  chat.scrollTop = chat.scrollHeight;
+}
 
 async function sendMessage() {
   const message = messageBox.value.trim();
@@ -421,21 +457,15 @@ async function sendMessage() {
         "Content-Type": "application/json",
         "Authorization": "Bearer " + password
       },
-      body: JSON.stringify({
-        message: message,
-        mode: selectedMode
-      })
+      body: JSON.stringify({ message, mode: selectedMode })
     });
 
     const data = await response.json();
 
-    if (!response.ok) {
-      throw new Error(data.error || "Unable to get a reply.");
-    }
+    if (!response.ok) throw new Error(data.error || "Unable to get a reply.");
 
     addMessage(data.answer, "assistant");
     statusBox.textContent = "CROWNSTATE is ready.";
-
   } catch (error) {
     addMessage("Sorry, something went wrong: " + error.message, "assistant");
     statusBox.textContent = "Please try again.";
