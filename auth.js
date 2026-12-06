@@ -200,8 +200,7 @@ export async function handleAuth(request, env) {
       );
     }
 
-    return json({ error: "Not found" }, 404);
-  } catch (error) {
+      } catch (error) {
+    console.error("CROWNSTATE_AUTH_ERROR:", error?.stack || error?.message || String(error));
     return json({ error: "Authentication request failed." }, 500);
   }
-}
