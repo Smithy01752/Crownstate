@@ -2,7 +2,9 @@ import { handleAuth } from "./auth.js";
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-
+if (new URL(request.url).pathname.startsWith("/api/auth/")) {
+  return handleAuth(request, env);
+}
     if (request.method === "OPTIONS") {
       return new Response(null, {
         headers: corsHeaders()
