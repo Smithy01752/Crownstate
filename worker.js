@@ -3,672 +3,912 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        headers: corsHeaders()
+      });
+    }
+
     if (url.pathname === "/health") {
-      return Response.json({ service: "CROWNSTATE", status: "online" });
+      return Response.json(
+        { service: "CROWNSTATE", status: "online" },
+        { headers: corsHeaders() }
+      );
+    }
+
+    if (url.pathname === "/" && request.method === "GET") {
+      return new Response(HTML, {
+        headers: {
+          "Content-Type": "text/html;charset=UTF-8",
+          "Cache-Control": "no-store"
+        }
+      });
     }
 
     if (url.pathname === "/api/chat" && request.method === "POST") {
-      if (request.headers.get("Authorization") !== `Bearer ${env.CROWNSTATE_ACCESS_TOKEN}`) {
-        return Response.json({ error: "Incorrect access password." }, { status: 401 });
+      if (
+        request.headers.get("Authorization") !==
+        `Bearer ${env.CROWNSTATE_ACCESS_TOKEN}`
+      ) {
+        return Response.json(
+          { error: "Access denied. Please check your access code." },
+          { status: 401, headers: corsHeaders() }
+        );
       }
 
       try {
         const body = await request.json();
         const message = String(body.message || "").trim();
-        const mode = String(body.mode || "TALK").toUpperCase();
+        const mode = ["TALK", "CREATE", "ACTION"].includes(body.mode)
+          ? body.mode
+          : "TALK";
+        const attachments = Array.isArray(body.attachments)
+          ? body.attachments
+          : [];
 
-        if (!message) return Response.json({ error: "Please enter a message." }, { status: 400 });
-        if (message.length > 10000) return Response.json({ error: "Message is too long." }, { status: 400 });
+        if (!message && attachments.length === 0) {
+          return Response.json(
+            { error: "Please write a message or attach a file." },
+            { status: 400, headers: corsHeaders() }
+          );
+        }
+
+        if (attachments.length > 4) {
+          return Response.json(
+            { error: "Please attach no more than 4 files at once." },
+            { status: 400, headers: corsHeaders() }
+          );
+        }
+
+        const content = [];
+
+        if (message) {
+          content.push({
+            type: "input_text",
+            text: message
+          });
+        } else {
+          content.push({
+            type: "input_text",
+            text: "Please examine the attached file or files and help me with them."
+          });
+        }
+
+        for (const file of attachments) {
+          if (
+            !file ||
+            typeof file.name !== "string" ||
+            typeof file.data !== "string"
+          ) {
+            throw new Error("One of the attachments could not be read.");
+          }
+
+          const match = file.data.match(/^data:([^;,]+);base64,([\s\S]+)$/);
+
+          if (!match) {
+            throw new Error(`The file "${file.name}" is not in a supported format.`);
+          }
+
+          const mime = match[1].toLowerCase();
+          const base64 = match[2];
+
+          const allowedImages = [
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif"
+          ];
+
+          const allowedFiles = [
+            "application/pdf",
+            "text/plain",
+            "text/markdown",
+            "text/csv"
+          ];
+
+          if (
+            !allowedImages.includes(mime) &&
+            !allowedFiles.includes(mime)
+          ) {
+            throw new Error(
+              `"${file.name}" is not supported yet. Please use an image, PDF, TXT, MD or CSV file.`
+            );
+          }
+
+          const estimatedBytes = Math.floor(base64.length * 0.75);
+
+          if (estimatedBytes > 8 * 1024 * 1024) {
+            throw new Error(`"${file.name}" is too large. Maximum size is 8 MB per file.`);
+          }
+
+          if (allowedImages.includes(mime)) {
+            content.push({
+              type: "input_image",
+              image_url: file.data,
+              detail: "auto"
+            });
+          } else {
+            content.push({
+              type: "input_file",
+              filename: file.name,
+              file_data: file.data
+            });
+          }
+        }
 
         const instructions = {
-          TALK: "You are CROWNSTATE, a premium personal AI assistant. Your tagline is YOUR NEXT MOVE. Be natural, helpful, clear and conversational. Help people solve everyday problems. Be honest about your limitations.",
-          CREATE: "You are CROWNSTATE CREATE. Produce finished, polished work such as emails, letters, CVs, plans and documents. Make sensible assumptions where possible. Use placeholders only when essential information is missing.",
-          ACTION: "You are CROWNSTATE ACTION. Turn the user's problem into practical, realistic, ordered steps. Be specific, prioritise what matters and explain the next action clearly."
+          TALK:
+            "You are CROWNSTATE, a helpful, intelligent British personal assistant. " +
+            "Your brand promise is YOUR NEXT MOVE. Be natural, clear, confident and useful. " +
+            "Help the customer solve everyday problems. If they attach pictures or files, " +
+            "examine the contents carefully and answer questions about them. Do not pretend " +
+            "to see information that is not present.",
+
+          CREATE:
+            "You are CROWNSTATE CREATE. Produce finished, polished work such as letters, " +
+            "emails, CVs, plans and documents. Make the result ready to use. If the customer " +
+            "attaches a document or picture, use it as source material. Ask only for essential " +
+            "missing information.",
+
+          ACTION:
+            "You are CROWNSTATE ACTION. Turn the customer's problem into practical, ordered " +
+            "steps. Be specific, realistic and clear about what to do next. If the customer " +
+            "attaches a picture or document, examine it and use relevant details in your advice."
         };
 
-        const response = await fetch("https://api.openai.com/v1/responses", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            model: "gpt-6-luna",
-            instructions: instructions[mode] || instructions.TALK,
-            input: message
-          })
-        });
+        const apiResponse = await fetch(
+          "https://api.openai.com/v1/responses",
+          {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${env.OPENAI_API_KEY}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              model: "gpt-6-luna",
+              instructions: instructions[mode],
+              input: [
+                {
+                  role: "user",
+                  content
+                }
+              ]
+            })
+          }
+        );
 
-        const result = await response.json();
+        const result = await apiResponse.json();
 
-        if (!response.ok) {
-          return Response.json({ error: result.error?.message || "AI service error." }, { status: 502 });
+        if (!apiResponse.ok) {
+          return Response.json(
+            {
+              error:
+                result.error?.message ||
+                "CROWNSTATE could not complete that request."
+            },
+            { status: apiResponse.status, headers: corsHeaders() }
+          );
         }
 
         let answer = result.output_text || "";
 
-        if (!answer && result.output) {
+        if (!answer && Array.isArray(result.output)) {
           answer = result.output
             .filter(item => item.type === "message")
             .flatMap(item => item.content || [])
-            .filter(item => item.type === "output_text")
-            .map(item => item.text)
+            .filter(part => part.type === "output_text")
+            .map(part => part.text)
             .join("\n");
         }
 
-        if (!answer) return Response.json({ error: "No response received." }, { status: 502 });
+        return Response.json(
+          { answer: answer || "I couldn't produce a response. Please try again." },
+          { headers: corsHeaders() }
+        );
 
-        return Response.json({ answer });
-      } catch {
-        return Response.json({ error: "Something went wrong. Please try again." }, { status: 500 });
+      } catch (error) {
+        return Response.json(
+          { error: error.message || "Something went wrong. Please try again." },
+          { status: 400, headers: corsHeaders() }
+        );
       }
     }
 
-    if (url.pathname !== "/" || request.method !== "GET") {
-      return new Response("Not found", { status: 404 });
-    }
+    return new Response("CROWNSTATE", { status: 200 });
+  }
+};
 
-    return new Response(`<!DOCTYPE html>
+function corsHeaders() {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization"
+  };
+}
+
+const HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#090909">
-<title>CROWNSTATE — YOUR NEXT MOVE</title>
+<title>CROWNSTATE — Your Next Move</title>
+
 <style>
-:root {
-  --gold:#c9a45e;
-  --gold-light:#ecd39a;
-  --background:#090909;
-  --panel:rgba(18,18,18,.88);
-  --text:#f5f0e6;
-  --muted:#a69d8d;
-  --line:rgba(201,164,94,.27);
-  --glow:rgba(201,164,94,.12);
+* {
+  box-sizing: border-box;
 }
-* {box-sizing:border-box}
+
 body {
-  margin:0;
-  height:100vh;
-  height:100dvh;
-  overflow:hidden;
-  color:var(--text);
-  background:var(--background);
-  font-family:Arial,Helvetica,sans-serif;
-  transition:background .4s,color .4s;
-}
-body.theme-london {
+  margin: 0;
+  min-height: 100vh;
   background:
-    radial-gradient(ellipse at 80% 15%,rgba(112,91,64,.27),transparent 38%),
-    linear-gradient(160deg,transparent 45%,rgba(0,0,0,.65)),
-    repeating-linear-gradient(90deg,transparent 0 38px,rgba(201,164,94,.035) 39px 40px),
-    linear-gradient(180deg,#171b20 0%,#101316 48%,#08090a 100%);
+    radial-gradient(ellipse at 50% 0%, #302316 0%, transparent 48%),
+    linear-gradient(145deg, #080808, #17130e 55%, #080808);
+  color: #f4eee5;
+  font-family: Arial, Helvetica, sans-serif;
 }
-body.theme-club {
-  --gold:#d0a65f;
-  --gold-light:#f0d49c;
-  --background:#100d0a;
-  --panel:rgba(35,25,18,.92);
-  --line:rgba(208,166,95,.3);
-  background:
-    radial-gradient(ellipse at 50% 0%,rgba(130,78,35,.24),transparent 55%),
-    linear-gradient(145deg,#21170f,#100d0a 70%);
-}
-body.theme-estate {
-  --gold:#c5ae78;
-  --gold-light:#e9dcb8;
-  --background:#10120f;
-  --panel:rgba(25,29,23,.92);
-  --line:rgba(197,174,120,.28);
-  background:
-    radial-gradient(ellipse at 50% 0%,rgba(103,119,86,.27),transparent 55%),
-    linear-gradient(150deg,#20271f,#10120f 75%);
-}
-body.theme-black {
-  --gold:#d0b36d;
-  --gold-light:#f1d991;
-  --background:#050505;
-  --panel:rgba(17,17,17,.94);
-  --line:rgba(208,179,109,.3);
-  background:
-    radial-gradient(ellipse at 50% 0%,rgba(201,164,94,.13),transparent 45%),
-    repeating-linear-gradient(135deg,transparent 0 80px,rgba(255,255,255,.012) 81px 82px),
-    #050505;
-}
+
 .app {
-  width:100%;
-  max-width:900px;
-  height:100%;
-  margin:auto;
-  padding:0 17px;
-  display:flex;
-  flex-direction:column;
+  width: 100%;
+  max-width: 850px;
+  height: 100dvh;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 1px solid #302619;
+  border-right: 1px solid #302619;
 }
+
 header {
-  text-align:center;
-  padding:18px 0 13px;
-  border-bottom:1px solid var(--line);
-  flex-shrink:0;
+  padding: 20px 18px 14px;
+  text-align: center;
+  border-bottom: 1px solid #3c3020;
+  background: rgba(5,5,5,.92);
 }
-.brand {
-  font-family:Georgia,serif;
-  font-size:30px;
-  letter-spacing:7px;
-  color:var(--gold-light);
-  text-shadow:0 0 25px var(--glow);
+
+.logo {
+  color: #d5b16b;
+  font-family: Georgia, serif;
+  font-size: 31px;
+  letter-spacing: 6px;
+  font-weight: normal;
 }
+
 .tagline {
-  font-size:9px;
-  letter-spacing:5px;
-  color:var(--muted);
-  margin-top:7px;
+  margin-top: 5px;
+  color: #b49a70;
+  font-size: 10px;
+  letter-spacing: 4px;
 }
-.access {
-  display:flex;
-  justify-content:center;
-  gap:7px;
-  margin-top:12px;
-}
-input,textarea,button,select {font:inherit}
-.access input {
-  width:min(230px,65%);
-  padding:9px 11px;
-  border:1px solid var(--line);
-  border-radius:8px;
-  background:var(--panel);
-  color:var(--text);
-}
-button {cursor:pointer}
-.gold-button {
-  border:0;
-  border-radius:8px;
-  color:#17120a;
-  background:linear-gradient(135deg,var(--gold-light),var(--gold));
-  font-weight:bold;
-  padding:10px 15px;
-}
-.theme-area {
-  display:flex;
-  justify-content:center;
-  align-items:center;
-  gap:7px;
-  margin-top:12px;
-  flex-wrap:wrap;
-}
-.theme-label {
-  font-size:9px;
-  color:var(--muted);
-  letter-spacing:1px;
-}
-.theme-button {
-  border:1px solid var(--line);
-  background:transparent;
-  color:var(--muted);
-  border-radius:20px;
-  padding:6px 9px;
-  font-size:9px;
-}
-.theme-button.active {
-  color:var(--gold-light);
-  border-color:var(--gold);
-  background:var(--glow);
-}
+
 .welcome {
-  text-align:center;
-  padding:18px 0 12px;
-  flex-shrink:0;
+  color: #cbb58e;
+  font-family: Georgia, serif;
+  text-align: center;
+  font-size: 21px;
+  margin: 19px 0 12px;
 }
-.welcome h1 {
-  font-family:Georgia,serif;
-  font-size:24px;
-  font-weight:normal;
-  margin:0 0 6px;
-  color:var(--gold-light);
-}
-.welcome p {
-  color:var(--muted);
-  font-size:12px;
-  margin:0;
-}
+
 .modes {
-  display:flex;
-  justify-content:center;
-  gap:10px;
-  padding-bottom:10px;
-  flex-shrink:0;
+  display: flex;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 12px 13px;
 }
+
 .mode {
-  background:var(--panel);
-  border:1px solid var(--line);
-  color:var(--muted);
-  border-radius:22px;
-  padding:9px 22px;
-  letter-spacing:1px;
-  font-size:10px;
-  transition:.2s;
+  border: 1px solid #70562f;
+  background: #17130e;
+  color: #c8ad7a;
+  border-radius: 22px;
+  padding: 9px 17px;
+  font-size: 11px;
+  letter-spacing: 1px;
+  cursor: pointer;
 }
+
 .mode.active {
-  color:var(--gold-light);
-  border-color:var(--gold);
-  background:var(--glow);
-  box-shadow:0 0 18px var(--glow);
+  background: #b89553;
+  color: #090909;
+  border-color: #d7b875;
+  font-weight: bold;
 }
-.voice-panel {
-  display:flex;
-  justify-content:center;
-  align-items:center;
-  gap:7px;
-  flex-wrap:wrap;
-  padding:0 0 10px;
-  flex-shrink:0;
+
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 12px 12px;
 }
-.voice-panel select {
-  max-width:145px;
-  padding:7px 8px;
-  border-radius:8px;
-  border:1px solid var(--line);
-  background:#171512;
-  color:var(--text);
-  font-size:10px;
+
+.settings select,
+.settings button {
+  background: #17130e;
+  color: #d5bd91;
+  border: 1px solid #55432b;
+  border-radius: 7px;
+  padding: 7px 9px;
+  font-size: 11px;
 }
-.voice-toggle {
-  display:flex;
-  align-items:center;
-  gap:5px;
-  color:var(--muted);
-  font-size:10px;
+
+.settings label {
+  font-size: 11px;
+  color: #cbb58e;
 }
-.voice-toggle input {
-  accent-color:var(--gold);
+
+#chat {
+  flex: 1;
+  overflow-y: auto;
+  padding: 15px 15px 20px;
+  scroll-behavior: smooth;
 }
-.voice-button {
-  border:1px solid var(--line);
-  border-radius:8px;
-  padding:7px 9px;
-  background:var(--panel);
-  color:var(--gold-light);
-  font-size:9px;
-  letter-spacing:.5px;
-}
-.voice-button:disabled {opacity:.4}
-.chat {
-  flex:1;
-  min-height:0;
-  overflow-y:auto;
-  padding:10px 3px 20px;
-  scroll-behavior:smooth;
-}
+
 .message {
-  max-width:88%;
-  padding:13px 15px;
-  margin:10px 0;
-  border-radius:13px;
-  line-height:1.6;
-  font-size:14px;
-  white-space:pre-wrap;
-  overflow-wrap:anywhere;
+  max-width: 88%;
+  padding: 13px 15px;
+  border-radius: 13px;
+  margin-bottom: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  font-size: 14px;
 }
-.user {
-  margin-left:auto;
-  background:rgba(120,91,45,.25);
-  border:1px solid var(--line);
-}
+
 .assistant {
-  margin-right:auto;
-  background:var(--panel);
-  border:1px solid rgba(255,255,255,.07);
+  background: #211c15;
+  border: 1px solid #55432b;
+  color: #eee3d1;
+  margin-right: auto;
 }
+
+.user {
+  background: #8e6d39;
+  color: white;
+  margin-left: auto;
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.attachment {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid #66502e;
+  background: #19140e;
+  border-radius: 9px;
+  padding: 7px;
+  max-width: 100%;
+  color: #e2c995;
+  font-size: 11px;
+}
+
+.attachment img {
+  width: 42px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 5px;
+}
+
+.attachment span {
+  max-width: 140px;
+  overflow-wrap: anywhere;
+}
+
+.remove {
+  color: #e3b9a1;
+  background: transparent;
+  border: none;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.bottom {
+  background: #090909;
+  border-top: 1px solid #493923;
+  padding: 11px 12px max(12px, env(safe-area-inset-bottom));
+}
+
+.access {
+  display: flex;
+  gap: 7px;
+  margin-bottom: 9px;
+}
+
+.access input {
+  min-width: 0;
+  flex: 1;
+  background: #17130e;
+  color: white;
+  border: 1px solid #4d3c26;
+  border-radius: 7px;
+  padding: 9px;
+  font-size: 12px;
+}
+
 .composer {
-  flex-shrink:0;
-  padding:11px 0 calc(12px + env(safe-area-inset-bottom));
-  background:var(--background);
-  border-top:1px solid var(--line);
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
 }
-.composer-inner {
-  display:flex;
-  align-items:flex-end;
-  gap:8px;
+
+#message {
+  flex: 1;
+  min-width: 0;
+  min-height: 45px;
+  max-height: 130px;
+  resize: vertical;
+  background: #17130e;
+  border: 1px solid #66502e;
+  color: white;
+  border-radius: 12px;
+  padding: 13px;
+  font-size: 14px;
+  outline: none;
 }
-textarea {
-  flex:1;
-  resize:none;
-  min-height:48px;
-  max-height:120px;
-  padding:14px;
-  border-radius:12px;
-  background:var(--panel);
-  border:1px solid var(--line);
-  color:var(--text);
-  outline:none;
-  font-size:14px;
+
+#message:focus {
+  border-color: #d2ad68;
 }
-textarea:focus,.access input:focus {border-color:var(--gold)}
+
+.tool-button {
+  width: 44px;
+  height: 45px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  border: 1px solid #80643a;
+  color: #e2c58f;
+  background: #211a10;
+  font-size: 24px;
+  cursor: pointer;
+}
+
 .send {
-  min-height:48px;
-  padding:0 19px;
+  height: 45px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 12px;
+  padding: 0 17px;
+  background: linear-gradient(135deg, #d9bb7d, #9a733b);
+  color: #100d08;
+  font-weight: bold;
+  cursor: pointer;
 }
-.send:disabled {opacity:.5;cursor:wait}
-.status {
-  text-align:center;
-  font-size:10px;
-  color:var(--muted);
-  min-height:17px;
-  padding-top:7px;
+
+.send:disabled {
+  opacity: .5;
 }
-footer {
-  text-align:center;
-  font-size:9px;
-  letter-spacing:3px;
-  color:var(--muted);
-  padding:0 0 7px;
-  flex-shrink:0;
+
+#fileInput {
+  display: none;
 }
-@media(max-width:480px) {
-  .app {padding:0 11px}
-  header {padding-top:13px}
-  .brand {font-size:25px;letter-spacing:5px}
-  .theme-button {font-size:8px;padding:6px 7px}
-  .mode {padding:9px 17px}
-  .message {max-width:94%}
-  .voice-panel select {max-width:125px}
+
+#status {
+  text-align: center;
+  color: #a78c5c;
+  font-size: 10px;
+  padding-top: 8px;
+}
+
+.theme-buttons {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+  padding-bottom: 10px;
+}
+
+.theme-buttons button {
+  border: 1px solid #493923;
+  background: #17130e;
+  color: #bca477;
+  border-radius: 20px;
+  padding: 6px 9px;
+  font-size: 10px;
+}
+
+@media(max-width: 480px) {
+  .logo { font-size: 27px; }
+  .mode { padding: 9px 13px; }
+  .message { max-width: 94%; }
+  .send { padding: 0 13px; }
 }
 </style>
 </head>
-<body class="theme-london">
+
+<body>
 <div class="app">
+
 <header>
-  <div class="brand">CROWNSTATE</div>
+  <div class="logo">CROWNSTATE</div>
   <div class="tagline">YOUR NEXT MOVE.</div>
-  <div class="access">
-    <input id="password" type="password" placeholder="Private access password" autocomplete="off">
-    <button class="gold-button" id="unlock">UNLOCK</button>
-  </div>
-  <div class="theme-area">
-    <span class="theme-label">YOUR WORLD</span>
-    <button class="theme-button active" data-theme="london">LONDON</button>
-    <button class="theme-button" data-theme="club">PRIVATE CLUB</button>
-    <button class="theme-button" data-theme="estate">ESTATE</button>
-    <button class="theme-button" data-theme="black">BLACK LABEL</button>
-  </div>
 </header>
 
-<section class="welcome">
-  <h1>Good evening.</h1>
-  <p>Your personal AI action desk.</p>
-</section>
+<div class="welcome">Good evening.</div>
 
-<nav class="modes">
+<div class="modes">
   <button class="mode active" data-mode="TALK">TALK</button>
   <button class="mode" data-mode="CREATE">CREATE</button>
   <button class="mode" data-mode="ACTION">ACTION</button>
-</nav>
+</div>
 
-<section class="voice-panel" aria-label="Voice settings">
-  <label class="voice-toggle">
-    <input type="checkbox" id="autoSpeak">
+<div class="settings">
+  <label>
+    <input type="checkbox" id="speak">
     READ REPLIES ALOUD
   </label>
-  <select id="voiceSelect" aria-label="Choose voice">
-    <option value="">Loading voices...</option>
-  </select>
-  <select id="voiceSpeed" aria-label="Speech speed">
-    <option value="0.85">Slow</option>
-    <option value="1" selected>Normal</option>
-    <option value="1.1">Quick</option>
-    <option value="1.2">Fast</option>
-  </select>
-  <button class="voice-button" id="readLast">READ LAST</button>
-  <button class="voice-button" id="stopSpeaking">STOP</button>
-</section>
 
-<main class="chat" id="chat" aria-live="polite">
-  <div class="message assistant">Welcome to CROWNSTATE. You bring us the problem. We help you sort it. Choose TALK, CREATE or ACTION to get started.</div>
-</main>
+  <select id="voice">
+    <option value="">British voice (automatic)</option>
+  </select>
 
-<section class="composer">
-  <div class="composer-inner">
-    <textarea id="message" rows="1" placeholder="What can we help you with?" aria-label="Your message"></textarea>
-    <button class="gold-button send" id="send">SEND</button>
+  <select id="speed">
+    <option value="0.8">Slow</option>
+    <option value="1">Normal</option>
+    <option value="1.15">Quick</option>
+    <option value="1.3" selected>Fast</option>
+  </select>
+
+  <button id="readLast">READ LAST</button>
+  <button id="stopVoice">STOP</button>
+</div>
+
+<div class="theme-buttons">
+  <button data-theme="london">London After Dark</button>
+  <button data-theme="club">Private Club</button>
+  <button data-theme="estate">The Estate</button>
+  <button data-theme="black">Black Label</button>
+</div>
+
+<div id="chat">
+  <div class="message assistant">
+    Welcome to CROWNSTATE.
+
+    Your personal action desk. What can I help you with?
   </div>
-  <div class="status" id="status">Ready when you are.</div>
-</section>
-<footer>CROWNSTATE · YOUR NEXT MOVE</footer>
+</div>
+
+<div class="bottom">
+
+  <div class="access">
+    <input
+      id="accessToken"
+      type="password"
+      placeholder="Enter your CROWNSTATE access code"
+      autocomplete="off"
+    >
+  </div>
+
+  <div id="pendingFiles" class="attachments"></div>
+
+  <div class="composer">
+    <button class="tool-button" id="addFile" title="Add pictures or files">＋</button>
+
+    <input
+      id="fileInput"
+      type="file"
+      accept="image/jpeg,image/png,image/webp,image/gif,.pdf,.txt,.md,.csv"
+      multiple
+    >
+
+    <textarea id="message" placeholder="Message CROWNSTATE..."></textarea>
+
+    <button class="send" id="send">SEND</button>
+  </div>
+
+  <div id="status">CROWNSTATE ONLINE</div>
+</div>
+
 </div>
 
 <script>
-let selectedMode = "TALK";
-let busy = false;
-let availableVoices = [];
-let lastReply = "";
+let currentMode = "TALK";
+let selectedFiles = [];
+let lastAnswer = "";
 
 const chat = document.getElementById("chat");
-const messageBox = document.getElementById("message");
-const passwordBox = document.getElementById("password");
+const messageInput = document.getElementById("message");
+const fileInput = document.getElementById("fileInput");
+const pendingFiles = document.getElementById("pendingFiles");
+const statusText = document.getElementById("status");
 const sendButton = document.getElementById("send");
-const statusBox = document.getElementById("status");
-const autoSpeakBox = document.getElementById("autoSpeak");
-const voiceSelect = document.getElementById("voiceSelect");
-const voiceSpeed = document.getElementById("voiceSpeed");
+const speedSelect = document.getElementById("speed");
+const voiceSelect = document.getElementById("voice");
 
-function populateVoices() {
-  if (!("speechSynthesis" in window)) {
-    voiceSelect.innerHTML = '<option value="">Voice unavailable</option>';
-    statusBox.textContent = "Speech is not supported on this browser.";
-    return;
-  }
-
-  availableVoices = window.speechSynthesis.getVoices();
-  const previous = voiceSelect.value;
-
-  voiceSelect.innerHTML = "";
-
-  const englishVoices = availableVoices.filter(voice =>
-    voice.lang.toLowerCase().startsWith("en")
-  );
-
-  const voices = englishVoices.length ? englishVoices : availableVoices;
-
-  if (!voices.length) {
-    voiceSelect.innerHTML = '<option value="">Loading voices...</option>';
-    return;
-  }
-
-  voices.sort((a, b) => {
-    const aGB = a.lang.toLowerCase().startsWith("en-gb") ? 0 : 1;
-    const bGB = b.lang.toLowerCase().startsWith("en-gb") ? 0 : 1;
-    return aGB - bGB || a.name.localeCompare(b.name);
-  });
-
-  voices.forEach(voice => {
-    const option = document.createElement("option");
-    option.value = voice.voiceURI;
-    option.textContent = voice.name + " (" + voice.lang + ")";
-    voiceSelect.appendChild(option);
-  });
-
-  if (previous && voices.some(voice => voice.voiceURI === previous)) {
-    voiceSelect.value = previous;
-  } else {
-    const britishVoice = voices.find(voice =>
-      voice.lang.toLowerCase().startsWith("en-gb")
-    );
-    if (britishVoice) voiceSelect.value = britishVoice.voiceURI;
-  }
-}
-
-function speakText(text) {
-  if (!("speechSynthesis" in window)) {
-    statusBox.textContent = "Voice is not supported on this device.";
-    return;
-  }
-
-  if (!text) return;
-
-  window.speechSynthesis.cancel();
-
-  const utterance = new SpeechSynthesisUtterance(text);
-  const selectedVoice = availableVoices.find(voice =>
-    voice.voiceURI === voiceSelect.value
-  );
-
-  if (selectedVoice) utterance.voice = selectedVoice;
-
-  utterance.rate = Number(voiceSpeed.value) || 1;
-  utterance.pitch = 1;
-  utterance.lang = selectedVoice ? selectedVoice.lang : "en-GB";
-
-  utterance.onstart = () => {
-    statusBox.textContent = "CROWNSTATE is speaking...";
-  };
-
-  utterance.onend = () => {
-    statusBox.textContent = "CROWNSTATE is ready.";
-  };
-
-  utterance.onerror = () => {
-    statusBox.textContent = "Voice playback stopped or unavailable.";
-  };
-
-  window.speechSynthesis.speak(utterance);
-}
-
-if ("speechSynthesis" in window) {
-  populateVoices();
-  window.speechSynthesis.onvoiceschanged = populateVoices;
-} else {
-  voiceSelect.innerHTML = '<option value="">Voice unavailable</option>';
-}
-
-document.querySelectorAll(".theme-button").forEach(button => {
-  button.addEventListener("click", () => {
-    const theme = button.dataset.theme;
-    document.body.className = "theme-" + theme;
-    document.querySelectorAll(".theme-button").forEach(item => {
-      item.classList.toggle("active", item === button);
-    });
-  });
-});
-
-document.querySelectorAll(".mode").forEach(button => {
-  button.addEventListener("click", () => {
-    selectedMode = button.dataset.mode;
-    document.querySelectorAll(".mode").forEach(item => {
-      item.classList.toggle("active", item === button);
-    });
-    statusBox.textContent = selectedMode + " mode selected.";
-  });
-});
-
-document.getElementById("unlock").addEventListener("click", () => {
-  if (passwordBox.value.trim()) {
-    statusBox.textContent = "Access password entered. Ready to go.";
-    messageBox.focus();
-  } else {
-    statusBox.textContent = "Please enter your access password.";
-    passwordBox.focus();
-  }
-});
-
-function addMessage(text, type) {
+function addMessage(text, who) {
   const bubble = document.createElement("div");
-  bubble.className = "message " + type;
+  bubble.className = "message " + who;
   bubble.textContent = text;
   chat.appendChild(bubble);
   chat.scrollTop = chat.scrollHeight;
 }
 
+document.querySelectorAll(".mode").forEach(button => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".mode").forEach(item =>
+      item.classList.remove("active")
+    );
+
+    button.classList.add("active");
+    currentMode = button.dataset.mode;
+    statusText.textContent = currentMode + " MODE";
+  });
+});
+
+document.querySelectorAll("[data-theme]").forEach(button => {
+  button.addEventListener("click", () => {
+    const theme = button.dataset.theme;
+
+    const backgrounds = {
+      london: "radial-gradient(ellipse at 50% 0%, #302316, transparent 48%), linear-gradient(145deg,#080808,#17130e,#080808)",
+      club: "radial-gradient(ellipse at 50% 0%, #33251b, transparent 55%), linear-gradient(145deg,#090807,#21170f,#090807)",
+      estate: "radial-gradient(ellipse at 50% 0%, #1d2921, transparent 55%), linear-gradient(145deg,#080b09,#131b15,#080b09)",
+      black: "radial-gradient(ellipse at 50% 0%, #252525, transparent 55%), linear-gradient(145deg,#050505,#151515,#050505)"
+    };
+
+    document.body.style.background = backgrounds[theme];
+    localStorage.setItem("crownstateTheme", theme);
+  });
+});
+
+const savedTheme = localStorage.getItem("crownstateTheme");
+if (savedTheme) {
+  const themeButton = document.querySelector('[data-theme="' + savedTheme + '"]');
+  if (themeButton) themeButton.click();
+}
+
+/* Voice settings: Fast is the default and the preference is remembered. */
+const savedSpeed = localStorage.getItem("crownstateSpeed") || "1.3";
+speedSelect.value = savedSpeed;
+
+speedSelect.addEventListener("change", () => {
+  localStorage.setItem("crownstateSpeed", speedSelect.value);
+});
+
+function loadVoices() {
+  if (!("speechSynthesis" in window)) return;
+
+  const voices = speechSynthesis.getVoices();
+  voiceSelect.innerHTML = '<option value="">British voice (automatic)</option>';
+
+  voices.forEach((voice, index) => {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent = voice.name + " (" + voice.lang + ")";
+    voiceSelect.appendChild(option);
+  });
+
+  const preferred = voices.findIndex(voice =>
+    voice.lang && voice.lang.toLowerCase().startsWith("en-gb")
+  );
+
+  if (preferred >= 0) voiceSelect.value = String(preferred);
+}
+
+if ("speechSynthesis" in window) {
+  loadVoices();
+  speechSynthesis.onvoiceschanged = loadVoices;
+}
+
+function speak(text) {
+  if (!("speechSynthesis" in window)) {
+    statusText.textContent = "Voice is not available in this browser.";
+    return;
+  }
+
+  speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.rate = Number(speedSelect.value || "1.3");
+
+  const voices = speechSynthesis.getVoices();
+  const selectedIndex = voiceSelect.value;
+
+  if (selectedIndex !== "") {
+    utterance.voice = voices[Number(selectedIndex)];
+  } else {
+    utterance.voice =
+      voices.find(voice =>
+        voice.lang && voice.lang.toLowerCase().startsWith("en-gb")
+      ) || null;
+  }
+
+  utterance.onstart = () => {
+    statusText.textContent = "READING ALOUD";
+  };
+
+  utterance.onend = () => {
+    statusText.textContent = "CROWNSTATE ONLINE";
+  };
+
+  speechSynthesis.speak(utterance);
+}
+
+document.getElementById("readLast").addEventListener("click", () => {
+  if (lastAnswer) speak(lastAnswer);
+});
+
+document.getElementById("stopVoice").addEventListener("click", () => {
+  if ("speechSynthesis" in window) speechSynthesis.cancel();
+  statusText.textContent = "VOICE STOPPED";
+});
+
+/* Attachment selection and preview */
+document.getElementById("addFile").addEventListener("click", () => {
+  fileInput.click();
+});
+
+fileInput.addEventListener("change", () => {
+  const incoming = Array.from(fileInput.files || []);
+
+  for (const file of incoming) {
+    if (selectedFiles.length >= 4) {
+      statusText.textContent = "Maximum 4 attachments at once.";
+      break;
+    }
+
+    if (file.size > 8 * 1024 * 1024) {
+      statusText.textContent = file.name + " is too large. Maximum 8 MB.";
+      continue;
+    }
+
+    const supported =
+      file.type.startsWith("image/") ||
+      file.type === "application/pdf" ||
+      file.type === "text/plain" ||
+      file.type === "text/markdown" ||
+      file.type === "text/csv" ||
+      /\.(pdf|txt|md|csv)$/i.test(file.name);
+
+    if (!supported) {
+      statusText.textContent =
+        "Use images, PDF, TXT, MD or CSV files for now.";
+      continue;
+    }
+
+    selectedFiles.push(file);
+  }
+
+  fileInput.value = "";
+  renderFiles();
+});
+
+function renderFiles() {
+  pendingFiles.innerHTML = "";
+
+  selectedFiles.forEach((file, index) => {
+    const item = document.createElement("div");
+    item.className = "attachment";
+
+    if (file.type.startsWith("image/")) {
+      const image = document.createElement("img");
+      image.src = URL.createObjectURL(file);
+      image.alt = "Selected image";
+      item.appendChild(image);
+    } else {
+      const symbol = document.createElement("span");
+      symbol.textContent = "📄";
+      item.appendChild(symbol);
+    }
+
+    const name = document.createElement("span");
+    name.textContent = file.name;
+    item.appendChild(name);
+
+    const remove = document.createElement("button");
+    remove.className = "remove";
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.title = "Remove attachment";
+    remove.addEventListener("click", () => {
+      selectedFiles.splice(index, 1);
+      renderFiles();
+    });
+
+    item.appendChild(remove);
+    pendingFiles.appendChild(item);
+  });
+}
+
+function fileToDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Could not read " + file.name));
+    reader.readAsDataURL(file);
+  });
+}
+
+/* Send message and attachments to CROWNSTATE */
 async function sendMessage() {
-  const message = messageBox.value.trim();
-  const password = passwordBox.value;
+  const message = messageInput.value.trim();
 
-  if (busy) return;
+  if (!message && selectedFiles.length === 0) return;
 
-  if (!password) {
-    statusBox.textContent = "Please enter your access password first.";
-    passwordBox.focus();
+  const accessToken = document.getElementById("accessToken").value.trim();
+
+  if (!accessToken) {
+    statusText.textContent = "Please enter your access code first.";
     return;
   }
 
-  if (!message) {
-    messageBox.focus();
-    return;
+  const filesBeingSent = [...selectedFiles];
+
+  if (message) addMessage(message, "user");
+
+  for (const file of filesBeingSent) {
+    addMessage("📎 " + file.name, "user");
   }
 
-  addMessage(message, "user");
-  messageBox.value = "";
-  messageBox.style.height = "48px";
-  busy = true;
+  messageInput.value = "";
+  selectedFiles = [];
+  renderFiles();
+
   sendButton.disabled = true;
-  statusBox.textContent = "CROWNSTATE is thinking...";
+  statusText.textContent = "CROWNSTATE IS THINKING...";
 
   try {
+    const attachments = [];
+
+    for (const file of filesBeingSent) {
+      attachments.push({
+        name: file.name,
+        data: await fileToDataURL(file)
+      });
+    }
+
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": "Bearer " + password
+        "Authorization": "Bearer " + accessToken
       },
-      body: JSON.stringify({ message, mode: selectedMode })
+      body: JSON.stringify({
+        message,
+        mode: currentMode,
+        attachments
+      })
     });
 
-    const data = await response.json();
+    const result = await response.json();
 
-    if (!response.ok) throw new Error(data.error || "Unable to get a reply.");
-
-    lastReply = data.answer;
-    addMessage(data.answer, "assistant");
-
-    if (autoSpeakBox.checked) {
-      speakText(data.answer);
-    } else {
-      statusBox.textContent = "CROWNSTATE is ready.";
+    if (!response.ok) {
+      throw new Error(result.error || "Something went wrong.");
     }
+
+    lastAnswer = result.answer || "I couldn't produce a response.";
+    addMessage(lastAnswer, "assistant");
+
+    if (document.getElementById("speak").checked) {
+      speak(lastAnswer);
+    } else {
+      statusText.textContent = "CROWNSTATE ONLINE";
+    }
+
   } catch (error) {
-    addMessage("Sorry, something went wrong: " + error.message, "assistant");
-    statusBox.textContent = "Please try again.";
+    addMessage("Sorry, I couldn't complete that request. " + error.message, "assistant");
+    statusText.textContent = "PLEASE TRY AGAIN";
   } finally {
-    busy = false;
     sendButton.disabled = false;
-    messageBox.focus();
+    chat.scrollTop = chat.scrollHeight;
   }
 }
 
 sendButton.addEventListener("click", sendMessage);
 
-messageBox.addEventListener("input", () => {
-  messageBox.style.height = "48px";
-  messageBox.style.height = Math.min(messageBox.scrollHeight, 120) + "px";
-});
-
-messageBox.addEventListener("keydown", event => {
+messageInput.addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     sendMessage();
   }
 });
-
-document.getElementById("readLast").addEventListener("click", () => {
-  if (lastReply) {
-    speakText(lastReply);
-  } else {
-    statusBox.textContent = "There is no reply to read yet.";
-  }
-});
-
-document.getElementById("stopSpeaking").addEventListener("click", () => {
-  if ("speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
-  }
-  statusBox.textContent = "Voice stopped.";
-});
-
 </script>
 </body>
-</html>`, {
-      headers: {
-        "Content-Type": "text/html; charset=UTF-8",
-        "Cache-Control": "no-store"
-      }
-    });
-  }
-};
+</html>`;
