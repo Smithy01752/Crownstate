@@ -3,8 +3,8 @@ import { handleMemories, loadUserMemories } from "./memory.js";
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-if (new URL(request.url).pathname.startsWith("/api/auth/")) {
-  return handleAuth(request, env);
+if (url.pathname === "/api/memories" || url.pathname.startsWith("/api/memories/")) {
+  return handleMemories(request, env);
 }
     if (request.method === "OPTIONS") {
       return new Response(null, {
