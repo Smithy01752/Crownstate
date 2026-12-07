@@ -1,4 +1,4 @@
-ŭimport { handleAuth, getCurrentUser } from "./auth.js";
+import { handleAuth, getCurrentUser } from "./auth.js";
 import { handleMemories, loadUserMemories } from "./memory.js";
 export default {
   async fetch(request, env) {
