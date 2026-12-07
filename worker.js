@@ -18,6 +18,45 @@ if (new URL(request.url).pathname.startsWith("/api/auth/")) {
       );
     }
 
+    if (url.pathname === "/api/conversations" && ["GET", "POST"].includes(request.method)) {
+      const user = await getCurrentUser(request, env);
+      if (!user) {
+        return Response.json({ error: "Please sign in." }, { status: 401, headers: corsHeaders() });
+      }
+
+      if (request.method === "GET") {
+        const rows = await env.BF.prepare(
+          "SELECT id, title, updated_at FROM conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100"
+        ).bind(user.id).all();
+        return Response.json({ conversations: rows.results || [] }, { headers: corsHeaders() });
+      }
+
+      const id = crypto.randomUUID();
+      await env.BF.prepare(
+        "INSERT INTO conversations (id, user_id, title) VALUES (?, ?, ?)"
+      ).bind(id, user.id, "New conversation").run();
+      return Response.json({ conversation: { id, title: "New conversation" } }, { status: 201, headers: corsHeaders() });
+    }
+
+    const conversationMatch = url.pathname.match(/^\/api\/conversations\/([^/]+)$/);
+    if (conversationMatch && request.method === "GET") {
+      const user = await getCurrentUser(request, env);
+      if (!user) {
+        return Response.json({ error: "Please sign in." }, { status: 401, headers: corsHeaders() });
+      }
+      const conversationId = decodeURIComponent(conversationMatch[1]);
+      const conversation = await env.BF.prepare(
+        "SELECT id, title FROM conversations WHERE id = ? AND user_id = ?"
+      ).bind(conversationId, user.id).first();
+      if (!conversation) {
+        return Response.json({ error: "Conversation not found." }, { status: 404, headers: corsHeaders() });
+      }
+      const rows = await env.BF.prepare(
+        "SELECT role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC"
+      ).bind(conversationId).all();
+      return Response.json({ conversation, messages: rows.results || [] }, { headers: corsHeaders() });
+    }
+
     if (url.pathname === "/" && request.method === "GET") {
       return new Response(HTML, {
         headers: {
@@ -29,11 +68,8 @@ if (new URL(request.url).pathname.startsWith("/api/auth/")) {
 
     if (url.pathname === "/api/chat" && request.method === "POST") {
       const signedInUser = await getCurrentUser(request, env);
-      const legacyAccessAllowed =
-        request.headers.get("Authorization") ===
-        `Bearer ${env.CROWNSTATE_ACCESS_TOKEN}`;
 
-      if (!signedInUser && !legacyAccessAllowed) {
+      if (!signedInUser) {
         return Response.json(
           { error: "Please sign in to your CROWNSTATE account." },
           { status: 401, headers: corsHeaders() }
@@ -140,6 +176,38 @@ if (new URL(request.url).pathname.startsWith("/api/auth/")) {
           }
         }
 
+        let conversationId = String(body.conversationId || "");
+        let conversation = null;
+
+        if (conversationId) {
+          conversation = await env.BF.prepare(
+            "SELECT id FROM conversations WHERE id = ? AND user_id = ?"
+          ).bind(conversationId, signedInUser.id).first();
+          if (!conversation) {
+            return Response.json({ error: "Conversation not found. Please start a new chat." }, { status: 404, headers: corsHeaders() });
+          }
+        } else {
+          conversationId = crypto.randomUUID();
+          const titleSource = message || (attachments.length ? "Attached files" : "New conversation");
+          const title = titleSource.replace(/\s+/g, " ").slice(0, 55) || "New conversation";
+          await env.BF.prepare(
+            "INSERT INTO conversations (id, user_id, title) VALUES (?, ?, ?)"
+          ).bind(conversationId, signedInUser.id, title).run();
+        }
+
+        const previousRows = await env.BF.prepare(
+          "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 20"
+        ).bind(conversationId).all();
+        const previousMessages = (previousRows.results || []).reverse().map(row => ({
+          role: row.role,
+          content: row.content
+        }));
+
+        const savedUserText = [
+          message || (attachments.length ? "Please review the attached file(s)." : ""),
+          ...attachments.map(file => `[Attached file: ${file.name}]`)
+        ].filter(Boolean).join("\n");
+
         const instructions = {
           TALK:
             "You are CROWNSTATE, a helpful, intelligent British personal assistant. " +
@@ -172,6 +240,7 @@ if (new URL(request.url).pathname.startsWith("/api/auth/")) {
               model: "gpt-6-luna",
               instructions: instructions[mode],
               input: [
+                ...previousMessages,
                 {
                   role: "user",
                   content
@@ -205,8 +274,19 @@ if (new URL(request.url).pathname.startsWith("/api/auth/")) {
             .join("\n");
         }
 
+        const finalAnswer = answer || "I couldn't produce a response. Please try again.";
+        await env.BF.prepare(
+          "INSERT INTO messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)"
+        ).bind(crypto.randomUUID(), conversationId, "user", savedUserText).run();
+        await env.BF.prepare(
+          "INSERT INTO messages (id, conversation_id, role, content) VALUES (?, ?, ?, ?)"
+        ).bind(crypto.randomUUID(), conversationId, "assistant", finalAnswer).run();
+        await env.BF.prepare(
+          "UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?"
+        ).bind(conversationId, signedInUser.id).run();
+
         return Response.json(
-          { answer: answer || "I couldn't produce a response. Please try again." },
+          { answer: finalAnswer, conversationId },
           { headers: corsHeaders() }
         );
 
@@ -618,6 +698,13 @@ header {
   font-size: 10px;
 }
 
+ .history-tools { display:flex; gap:8px; padding:0 16px 10px; }
+.history-tools button { border:1px solid #80643a; border-radius:8px; padding:9px 12px; background:#17120c; color:#e2c58f; cursor:pointer; font-size:11px; letter-spacing:1px; }
+#historyPanel { display:none; margin:0 16px 10px; padding:10px; border:1px solid #55432b; border-radius:10px; background:#100e0b; max-height:190px; overflow-y:auto; }
+.history-item { display:block; width:100%; text-align:left; margin:4px 0; padding:10px; border:0; border-radius:6px; background:#211a10; color:#eee2ce; cursor:pointer; }
+.history-item:active { background:#3a2b18; }
+.history-empty { color:#b9a98f; font-size:12px; padding:8px; }
+
 @media(max-width: 480px) {
   .logo { font-size: 27px; }
   .mode { padding: 9px 13px; }
@@ -689,6 +776,12 @@ header {
   <button data-theme="estate">The Estate</button>
   <button data-theme="black">Black Label</button>
 </div>
+
+<div class="history-tools">
+  <button id="newChat" type="button">＋ NEW CHAT</button>
+  <button id="historyToggle" type="button">CHAT HISTORY</button>
+</div>
+<div id="historyPanel" aria-label="Saved conversations"></div>
 
 <div id="chat">
   <div class="message assistant">
@@ -782,6 +875,7 @@ function showSignedIn(user) {
   document.getElementById("accountEmail").textContent = user.email;
   authGate.style.display = "none";
   document.getElementById("status").textContent = "CROWNSTATE ONLINE";
+  loadConversationList();
 }
 
 async function checkExistingSession() {
@@ -807,6 +901,8 @@ document.getElementById("logoutButton").addEventListener("click", async () => {
   } finally {
     authGate.style.display = "flex";
     document.getElementById("accountEmail").textContent = "";
+    currentConversationId = null;
+    chat.innerHTML = '<div class="message assistant">Welcome to CROWNSTATE.</div>';
     document.getElementById("authPassword").value = "";
     setAuthMode("login");
   }
@@ -834,6 +930,67 @@ function addMessage(text, who) {
   chat.appendChild(bubble);
   chat.scrollTop = chat.scrollHeight;
 }
+
+let currentConversationId = null;
+const historyPanel = document.getElementById("historyPanel");
+
+async function loadConversationList() {
+  try {
+    const response = await fetch("/api/conversations", { credentials: "same-origin" });
+    if (!response.ok) return;
+    const result = await response.json();
+    historyPanel.innerHTML = "";
+    const conversations = result.conversations || [];
+    if (!conversations.length) {
+      historyPanel.innerHTML = '<div class="history-empty">Your saved conversations will appear here.</div>';
+      return;
+    }
+    conversations.forEach(item => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "history-item";
+      button.textContent = item.title || "Conversation";
+      button.addEventListener("click", () => openConversation(item.id));
+      historyPanel.appendChild(button);
+    });
+  } catch (error) {
+    statusText.textContent = "Could not load chat history.";
+  }
+}
+
+async function openConversation(id) {
+  try {
+    const response = await fetch("/api/conversations/" + encodeURIComponent(id), { credentials: "same-origin" });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not open conversation.");
+    currentConversationId = id;
+    chat.innerHTML = "";
+    (result.messages || []).forEach(item => addMessage(item.content, item.role === "assistant" ? "assistant" : "user"));
+    if (!result.messages || !result.messages.length) {
+      addMessage("This is a new conversation. What would you like to do?", "assistant");
+    }
+    historyPanel.style.display = "none";
+    statusText.textContent = "SAVED CONVERSATION OPEN";
+  } catch (error) {
+    statusText.textContent = error.message || "Could not open conversation.";
+  }
+}
+
+function startNewConversation() {
+  currentConversationId = null;
+  chat.innerHTML = "";
+  addMessage("Welcome back to CROWNSTATE. What can I help you with?", "assistant");
+  historyPanel.style.display = "none";
+  statusText.textContent = "NEW CONVERSATION";
+  messageInput.focus();
+}
+
+document.getElementById("newChat").addEventListener("click", startNewConversation);
+document.getElementById("historyToggle").addEventListener("click", async () => {
+  const opening = historyPanel.style.display !== "block";
+  if (opening) await loadConversationList();
+  historyPanel.style.display = opening ? "block" : "none";
+});
 
 document.querySelectorAll(".mode").forEach(button => {
   button.addEventListener("click", () => {
@@ -1071,7 +1228,8 @@ async function sendMessage() {
       body: JSON.stringify({
         message,
         mode: currentMode,
-        attachments
+        attachments,
+        conversationId: currentConversationId
       })
     });
 
@@ -1081,8 +1239,10 @@ async function sendMessage() {
       throw new Error(result.error || "Something went wrong.");
     }
 
+    currentConversationId = result.conversationId || currentConversationId;
     lastAnswer = result.answer || "I couldn't produce a response.";
     addMessage(lastAnswer, "assistant");
+    loadConversationList();
 
     if (document.getElementById("speak").checked) {
       speak(lastAnswer);
