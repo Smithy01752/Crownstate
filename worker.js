@@ -6,11 +6,9 @@ export default {
 if (url.pathname === "/api/memories" || url.pathname.startsWith("/api/memories/")) {
   return handleMemories(request, env);
 }
-    if (request.method === "OPTIONS") {
-      return new Response(null, {
-        headers: corsHeaders()
-      });
-    }
+  if (url.pathname === "/api/memories" || url.pathname.startsWith("/api/memories/")) {
+  return handleMemories(request, env);
+  }  
 
     if (url.pathname === "/health") {
       return Response.json(
