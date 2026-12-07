@@ -1,4 +1,4 @@
-import { handleAuth, getCurrentUser } from "./auth.js";
+ŭimport { handleAuth, getCurrentUser } from "./auth.js";
 import { handleMemories, loadUserMemories } from "./memory.js";
 export default {
   async fetch(request, env) {
@@ -217,7 +217,7 @@ if (url.pathname === "/api/memories" || url.pathname.startsWith("/api/memories/"
 
           CREATE:
             "You are CROWNSTATE CREATE. Produce finished, polished work such as letters, " +
-            "emails, CVs, plans and documents. Make the result ready to use. If the customer " +
+            instructions: instructions[mode] + memoryNote,
             "attaches a document or picture, use it as source material. Ask only for essential " +
             "missing information.",
 
