@@ -119,7 +119,6 @@ export default {
             content.push({ type: "input_file", filename: file.name, file_data: file.data });
           }
         }
-                }
 
         let conversationId = String(body.conversationId || "");
         if (conversationId) {
